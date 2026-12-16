@@ -38,3 +38,8 @@ backup_before_dark_theme/
 README_before_final_submission.md
 src/clean_data_backup.py
 src/clean_data_before_city_fix.py
+
+# Neon credentials and database backups
+/env (1).txt
+/streamlit_app/utils/database.py.backup
+/zomato_neon_migration.dump
