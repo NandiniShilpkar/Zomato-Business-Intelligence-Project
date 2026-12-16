@@ -1,0 +1,1 @@
+`schema_original.sql` and `business_queries.sql` are supplied source files. They must be checked against actual CSV headers and relationships before execution. We will create validated `schema.sql` and `business_queries.sql` after profiling.

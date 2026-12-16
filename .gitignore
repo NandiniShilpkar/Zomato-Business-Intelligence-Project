@@ -1,0 +1,40 @@
+
+# Environment and secrets
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+
+# Python
+.venv/
+venv/
+env/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.ipynb_checkpoints/
+
+# IDE and OS
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+
+# Private datasets and generated artifacts
+data/
+models/
+reports/
+*.pbix
+*.pkl
+*.joblib
+
+# Backups and archives
+backup_before_dark_theme/
+*.zip
+*.tmp
+*.bak
+*.log
+README_before_final_submission.md
+src/clean_data_backup.py
+src/clean_data_before_city_fix.py

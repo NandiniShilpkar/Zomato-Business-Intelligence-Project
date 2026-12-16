@@ -1,0 +1,16 @@
+streamlit
+plotly
+pandas
+numpy
+sqlalchemy
+psycopg[binary]
+python-dotenv
+matplotlib
+seaborn
+scikit-learn
+xgboost
+joblib
+jupyter
+ipykernel
+openpyxl
+python-docx
