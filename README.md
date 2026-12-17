@@ -124,17 +124,101 @@ See:
 
 ### 6. Machine Learning Experiments
 
-Delivery-time prediction experiments and benchmark evaluations are documented in the project.
+The project includes delivery-time prediction experiments using
+chronological train, validation and test datasets.
 
-The modelling analysis identified important limitations:
+#### Prediction use case
 
-- The prediction cohort contains orders eventually marked Delivered or Delivered Late with positive delivery time.
-- The prediction target is conditional on eventual delivery.
-- Only OrderHour and OrderMinute were approved as features for the original order-placement prediction point.
-- Other operational features were held or rejected because their availability at prediction time was not established.
-- The median baseline outperformed the tested machine learning models on the frozen test set.
+The intended prediction point is order placement, before a delivery
+partner is assigned.
 
-Test-set MAE comparison:
+The temporal modelling experiment uses only these five order-time
+features:
+
+- OrderHour
+- OrderMinute
+- OrderDayOfWeek
+- OrderMonth
+- IsWeekend
+
+DeliveryPartnerID and final OrderStatus are excluded because they are
+not reliably available at the intended prediction point.
+LongDeliveryFlag is excluded because it is derived directly from the
+delivery-time target and would cause target leakage.
+
+#### Data preparation and temporal evaluation
+
+The modelling cohort contains completed orders with valid positive
+delivery-time targets and successfully parsed order dates.
+
+- Training records: 7,192
+- Validation records: 1,542
+- Test records: 1,539
+- The chronological split has no overlapping OrderIDs.
+- The 137 negative delivery-time records in the original completed-order
+  cohort were excluded from modelling.
+- Positive extreme delivery times were retained rather than capped or
+  deleted.
+
+The original source also contains 4,808 ambiguous or unparsed order
+dates. These were not guessed during temporal feature preparation.
+
+#### Temporal experiment results
+
+The median baseline was selected using validation MAE. It predicts the
+training-set median delivery time of 36 minutes.
+
+Validation results:
+
+| Model | MAE | RMSE | R-squared |
+|---|---:|---:|---:|
+| Median Baseline | 13.0214 | 26.9679 | -0.0227 |
+| Linear Regression | 13.5404 | 26.6719 | -0.0004 |
+| Gradient Boosting | 13.6735 | 26.7293 | -0.0047 |
+| Random Forest | 15.6784 | 29.1045 | -0.1912 |
+| Decision Tree | 21.0707 | 38.4730 | -1.0815 |
+
+Final test evaluation of the selected median baseline:
+
+| Metric | Test result |
+|---|---:|
+| Test records | 1,539 |
+| MAE | 13.0000 minutes |
+| RMSE | 26.3974 minutes |
+| R-squared | -0.0225 |
+
+The test set was evaluated after model selection. It was not used for
+feature selection or model tuning.
+
+The negative R-squared indicates that the selected baseline does not explain
+meaningful variation in delivery times. The tested features provide
+limited predictive signal. These results should not be represented as
+evidence of a production-ready prediction system.
+
+#### Extreme delivery-time analysis
+
+The original completed-order cohort contains 89 positive delivery-time
+records above 120 minutes. These values were retained.
+
+A source audit confirmed that the 10 extreme validation records above
+120 minutes matched their original source OrderIDs and target values.
+This confirms consistency with the supplied source, not independent
+real-world accuracy.
+
+The final test sensitivity report separates 1,529 records with
+delivery times of 120 minutes or less from 10 records above 120 minutes.
+
+- Records at or below 120 minutes: MAE 11.3741 minutes.
+- Records above 120 minutes: MAE 261.6000 minutes.
+- All test records combined: MAE 13.0000 minutes.
+
+This is a diagnostic breakdown of the already-evaluated test set. It
+was not used for model selection or tuning.
+
+#### Separate earlier experiment
+
+An earlier, non-temporal experiment used a different split and feature
+setup. Its reported test MAE values were:
 
 | Model | MAE |
 |---|---:|
@@ -144,7 +228,8 @@ Test-set MAE comparison:
 | Random Forest Raw | 14.886742 |
 | Random Forest Cyclical | 14.896530 |
 
-The results do not establish a production-ready predictive model. The baseline comparison is retained as an important experimental finding.
+These results belong to a separate experiment and are not directly
+comparable with the chronological evaluation above.
 
 ## Important Data Limitations
 
