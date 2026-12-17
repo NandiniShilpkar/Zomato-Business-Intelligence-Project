@@ -35,6 +35,7 @@ CITY_MAPPING = {
     "bombay": "Mumbai",
     "calcutta": "Kolkata",
 }
+CITY_CANONICAL = {}
 
 # Primary key candidates
 PRIMARY_KEYS = {
@@ -57,12 +58,14 @@ PRIMARY_KEYS = {
 # --------------------------------------------------
 
 def clean_text_values(df):
-    """Trim whitespace and convert blank strings to proper missing values."""
+    """Trim whitespace and convert empty strings to missing values."""
     for col in df.columns:
-        df[col] = df[col].astype("string").str.strip()
-        df[col] = df[col].mask(df[col].eq(""), pd.NA)
-
+        df[col] = df[col].map(
+            lambda value: value.strip() if isinstance(value, str) else value
+        )
+        df[col] = df[col].replace("", pd.NA)
     return df
+
 
 def standardize_city(df, canonical_cities=None):
     """Standardize city aliases and capitalization using master city names."""
@@ -94,151 +97,6 @@ def add_exception(exceptions, table, row_number, issue, column, value):
         "problem_value": str(value) if pd.notna(value) else "",
     })
 
-def numeric_series(df, column):
-    """Return a numeric representation without changing the original column."""
-    return pd.to_numeric(df[column], errors="coerce")
-
-
-def apply_financial_rules(df, table, exceptions, reconstruction_results):
-    """
-    Reconstruct eligible missing financial values.
-    Preserve suspicious negative values and existing mismatches.
-    """
-    if table == "orders":
-        required = ["FoodCost", "DeliveryFee", "Discount", "GST", "FinalAmount"]
-
-        if not all(col in df.columns for col in required):
-            return df
-
-        food = numeric_series(df, "FoodCost")
-        fee = numeric_series(df, "DeliveryFee")
-        discount = numeric_series(df, "Discount")
-        gst = numeric_series(df, "GST")
-        actual = numeric_series(df, "FinalAmount")
-
-        # Flag negative FoodCost without modifying it.
-        for index in df.index[food < 0]:
-            add_exception(
-                exceptions, table, index + 2,
-                "NEGATIVE_FOOD_COST", "FoodCost", df.at[index, "FoodCost"]
-            )
-
-        # Validate existing values against the business formula.
-        expected = food + fee - discount + gst
-        mismatch = (
-            actual.notna()
-            & expected.notna()
-            & (food >= 0)
-            & ((actual - expected).abs() >= 0.01)
-        )
-
-        for index in df.index[mismatch]:
-            add_exception(
-                exceptions, table, index + 2,
-                "FINAL_AMOUNT_FORMULA_MISMATCH",
-                "FinalAmount",
-                df.at[index, "FinalAmount"]
-            )
-
-        # Reconstruct only missing values with valid non-negative FoodCost.
-        eligible = (
-            actual.isna()
-            & food.notna()
-            & fee.notna()
-            & discount.notna()
-            & gst.notna()
-            & (food >= 0)
-        )
-
-        for index in df.index[eligible]:
-            reconstructed = round(float(expected.loc[index]), 2)
-            df.at[index, "FinalAmount"] = str(reconstructed)
-
-            reconstruction_results.append({
-                "table_name": table,
-                "source_row_number": index + 2,
-                "column_name": "FinalAmount",
-                "reconstructed_value": reconstructed,
-                "formula": "FoodCost + DeliveryFee - Discount + GST",
-            })
-
-        # Record missing values that cannot be reconstructed.
-        ineligible = actual.isna() & ~eligible
-
-        for index in df.index[ineligible]:
-            add_exception(
-                exceptions, table, index + 2,
-                "FINAL_AMOUNT_NOT_RECONSTRUCTABLE",
-                "FinalAmount", ""
-            )
-
-    elif table == "order_items":
-        required = ["Quantity", "UnitPrice", "TotalPrice"]
-
-        if not all(col in df.columns for col in required):
-            return df
-
-        quantity = numeric_series(df, "Quantity")
-        price = numeric_series(df, "UnitPrice")
-        actual = numeric_series(df, "TotalPrice")
-
-        # Flag negative quantities without modifying them.
-        for index in df.index[quantity < 0]:
-            add_exception(
-                exceptions, table, index + 2,
-                "NEGATIVE_QUANTITY", "Quantity", df.at[index, "Quantity"]
-            )
-
-        # Validate existing TotalPrice values for positive quantities.
-        expected = quantity * price
-        mismatch = (
-            actual.notna()
-            & expected.notna()
-            & (quantity > 0)
-            & (price >= 0)
-            & ((actual - expected).abs() >= 0.01)
-        )
-
-        for index in df.index[mismatch]:
-            add_exception(
-                exceptions, table, index + 2,
-                "TOTAL_PRICE_FORMULA_MISMATCH",
-                "TotalPrice", df.at[index, "TotalPrice"]
-            )
-
-        # Reconstruct only missing values with positive quantities.
-        eligible = (
-            actual.isna()
-            & quantity.notna()
-            & price.notna()
-            & (quantity > 0)
-            & (price >= 0)
-        )
-
-        for index in df.index[eligible]:
-            reconstructed = round(float(expected.loc[index]), 2)
-            df.at[index, "TotalPrice"] = str(reconstructed)
-
-            reconstruction_results.append({
-                "table_name": table,
-                "source_row_number": index + 2,
-                "column_name": "TotalPrice",
-                "reconstructed_value": reconstructed,
-                "formula": "Quantity * UnitPrice",
-            })
-
-        # Record missing values that cannot be reconstructed.
-        ineligible = actual.isna() & ~eligible
-
-        for index in df.index[ineligible]:
-            add_exception(
-                exceptions, table, index + 2,
-                "TOTAL_PRICE_NOT_RECONSTRUCTABLE",
-                "TotalPrice", ""
-            )
-
-    return df
-
 
 # --------------------------------------------------
 # LOAD AND CLEAN RAW FILES
@@ -250,7 +108,6 @@ cleaning_results = []
 missing_results = []
 exceptions = []
 duplicate_key_results = []
-reconstruction_results = []
 
 print("\nSTARTING ZOMATO DATA CLEANING")
 print("=" * 65)
@@ -276,31 +133,35 @@ for filename in FILES:
 
     # Trim whitespace and standardize blanks.
     df = clean_text_values(df)
-    # Build master city lookup or standardize against it.
-    if table == "cities":
-        canonical_cities = {
-            str(city).strip().casefold(): str(city).strip()
-            for city in df["City"].dropna().unique()
-        }
-    else:
-        df = standardize_city(df, canonical_cities)
-    
+
+    def standardize_city(df, canonical_cities=None):
+    # """Standardize city aliases and capitalization using master city names.
+      if "City" not in df.columns:
+        return df
+
+        if not canonical_cities:
+          return df
+
+        def map_city(value):
+          if pd.isna(value):
+            return value
+
+        key = str(value).strip().casefold()
+        key = CITY_MAPPING.get(key, key).casefold()
+
+        return canonical_cities.get(key, str(value).strip())
+
+      df["City"] = df["City"].apply(map_city)
+
+      return df
+
 
     # Remove exact duplicate rows only.
     duplicate_count = int(df.duplicated().sum())
     df = df.drop_duplicates().copy()
 
-    # Apply validated financial reconstruction and exception rules.
-    df = apply_financial_rules(
-        df,
-        table,
-        exceptions,
-        reconstruction_results
-    )
-
     # Record missing values after cleaning.
     missing_count = int(df.isna().sum().sum())
-    print(f"DEBUG: {table} missing cells = {missing_count}")
 
     for column in df.columns:
         count = int(df[column].isna().sum())
@@ -343,7 +204,14 @@ for filename in FILES:
 
     data[table] = df
 
-    cleaning_results.append({
+    # Build canonical city lookup immediately after processing cities.
+    if table == "cities":
+        CITY_CANONICAL.update({
+        str(city).strip().casefold(): str(city).strip()
+        for city in df["City"].dropna().unique()
+    })
+
+cleaning_results.append({
         "table_name": table,
         "rows_before": rows_before,
         "exact_duplicates_removed": duplicate_count,
@@ -352,7 +220,7 @@ for filename in FILES:
         "status": "PASS",
     })
 
-    print(
+print(
         f"Rows: {rows_before:,} -> {len(df):,} | "
         f"Duplicates removed: {duplicate_count:,}"
     )
@@ -422,18 +290,12 @@ for child_table, child_col, parent_table, parent_col in relationships:
 # --------------------------------------------------
 
 cleaning_report = pd.DataFrame(cleaning_results)
-reconstruction_report = pd.DataFrame(reconstruction_results)
 missing_report = pd.DataFrame(missing_results)
 exception_report = pd.DataFrame(exceptions)
 duplicate_key_report = pd.DataFrame(duplicate_key_results)
 
 cleaning_report.to_csv(
     REPORTS_DIR / "cleaning_report.csv", index=False
-)
-
-reconstruction_report.to_csv(
-    REPORTS_DIR / "financial_reconstruction_report.csv",
-    index=False
 )
 
 missing_report.to_csv(
@@ -470,16 +332,6 @@ print("Processed rows:",
 
 print("Missing values report rows:", len(missing_report))
 print("Relationship / data exceptions:", len(exception_report))
-
-print(
-    "Financial values reconstructed:",
-    len(reconstruction_report)
-)
-
-print(
-    "Financial reconstruction report:",
-    REPORTS_DIR / "financial_reconstruction_report.csv"
-)
 
 print("\nREPORTS SAVED:")
 print(REPORTS_DIR / "cleaning_report.csv")

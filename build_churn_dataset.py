@@ -7,7 +7,7 @@ from streamlit_app.utils.database import run_query
 from src.config import PROJECT_ROOT
 
 
-QUERY = """
+QUERY = r"""
 WITH order_dates AS (
     SELECT
         o."OrderID" AS order_id,
@@ -18,6 +18,7 @@ WITH order_dates AS (
     JOIN analytics.v_orders_date_audit v
         ON o."OrderID" = v."OrderID"
 ),
+
 eligible_customers AS (
     SELECT customer_id
     FROM order_dates
@@ -25,6 +26,7 @@ eligible_customers AS (
     HAVING COUNT(*) > 0
        AND COUNT(order_date) = COUNT(*)
 ),
+
 snapshots AS (
     SELECT
         c.customer_id,
@@ -36,68 +38,77 @@ snapshots AS (
         INTERVAL '1 month'
     ) AS gs(snapshot_date)
 ),
+
 date_bounds AS (
     SELECT MAX(order_date) AS max_order_date
     FROM order_dates
 )
+
 SELECT
-    b.customer_id,
-    b.snapshot_date,
+    s.customer_id,
+    s.snapshot_date,
 
-    COUNT(h.order_id)::int AS order_count_90d,
-
-    (b.snapshot_date - MAX(h.order_date))::int
+    h.order_count_90d,
+    (s.snapshot_date - h.last_order_date)::int
         AS days_since_last_order,
 
-    COUNT(h.order_id) FILTER (
-        WHERE h.order_date >= b.snapshot_date - 30
-    )::int AS previous_30_day_orders,
+    h.previous_30_day_orders,
+    h.previous_60_day_orders,
+    h.active_order_days_90d,
+    h.unique_restaurants_90d,
 
-    COUNT(h.order_id) FILTER (
-        WHERE h.order_date >= b.snapshot_date - 60
-    )::int AS previous_60_day_orders,
-
-    COUNT(DISTINCT h.order_date)::int
-        AS active_order_days_90d,
-
-    COUNT(DISTINCT h.restaurant_id)::int
-        AS unique_restaurants_90d,
-
-    COUNT(f.order_id)::int AS future_activity_orders,
+    f.future_activity_orders,
 
     CASE
-        WHEN COUNT(f.order_id) = 0 THEN 1
+        WHEN f.future_activity_orders = 0 THEN 1
         ELSE 0
     END AS churn_label
 
-FROM snapshots b
-
-JOIN order_dates h
-    ON h.customer_id = b.customer_id
-   AND h.order_date >= b.snapshot_date - 90
-   AND h.order_date < b.snapshot_date
-
-LEFT JOIN order_dates f
-    ON f.customer_id = b.customer_id
-   AND f.order_date >= b.snapshot_date
-   AND f.order_date < b.snapshot_date + 60
+FROM snapshots s
 
 CROSS JOIN date_bounds db
 
-WHERE b.snapshot_date + 59 <= db.max_order_date
+CROSS JOIN LATERAL (
+    SELECT
+        COUNT(*)::int AS order_count_90d,
+        MAX(h.order_date) AS last_order_date,
 
-GROUP BY
-    b.customer_id,
-    b.snapshot_date
+        COUNT(*) FILTER (
+            WHERE h.order_date >= s.snapshot_date - 30
+        )::int AS previous_30_day_orders,
 
-HAVING COUNT(h.order_id) > 0
+        COUNT(*) FILTER (
+            WHERE h.order_date >= s.snapshot_date - 60
+        )::int AS previous_60_day_orders,
+
+        COUNT(DISTINCT h.order_date)::int
+            AS active_order_days_90d,
+
+        COUNT(DISTINCT h.restaurant_id)::int
+            AS unique_restaurants_90d
+
+    FROM order_dates h
+    WHERE h.customer_id = s.customer_id
+      AND h.order_date >= s.snapshot_date - 90
+      AND h.order_date < s.snapshot_date
+) h
+
+CROSS JOIN LATERAL (
+    SELECT
+        COUNT(*)::int AS future_activity_orders
+    FROM order_dates f
+    WHERE f.customer_id = s.customer_id
+      AND f.order_date >= s.snapshot_date
+      AND f.order_date < s.snapshot_date + 60
+) f
+
+WHERE h.order_count_90d > 0
+  AND s.snapshot_date + 59 <= db.max_order_date
 
 ORDER BY
-    b.customer_id,
-    b.snapshot_date;
+    s.customer_id,
+    s.snapshot_date;
 """
-
-
 def main():
     print("Building customer churn snapshot dataset...")
 
@@ -112,8 +123,8 @@ def main():
     output_dir.mkdir(parents=True, exist_ok=True)
     report_dir.mkdir(parents=True, exist_ok=True)
 
-    dataset_path = output_dir / "churn_snapshot_dataset.csv"
-    report_path = report_dir / "churn_dataset_profile.csv"
+    dataset_path = output_dir / "churn_snapshot_dataset_corrected.csv"
+    report_path = report_dir / "churn_dataset_profile_corrected.csv"
 
     df.to_csv(dataset_path, index=False)
 

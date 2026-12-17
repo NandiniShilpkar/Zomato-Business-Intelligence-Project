@@ -212,8 +212,6 @@ def style_plotly(fig):
     )
 
     return fig
-
-
 def show_plotly(fig, **kwargs):
     """Display a Plotly chart with Zomato dark styling."""
     return st.plotly_chart(
